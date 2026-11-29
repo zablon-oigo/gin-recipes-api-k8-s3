@@ -38,14 +38,6 @@ func NewRecipeHandler(
 	}
 }
 
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
-type MessageResponse struct {
-	Message string `json:"message"`
-}
-
 func (h *RecipeHandler) invalidateRecipeCache(ctx context.Context) {
 	if err := h.redis.Del(ctx, recipeListCacheKey).Err(); err != nil {
 		log.Printf("Failed to invalidate recipe cache: %v", err)

@@ -40,10 +40,6 @@ type AuthResponse struct {
 	User    any    `json:"user,omitempty"`
 }
 
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
 func (h *AuthHandler) Register(c *gin.Context) {
 	var request RegisterRequest
 
