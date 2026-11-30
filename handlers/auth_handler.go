@@ -4,22 +4,27 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"gin-recipes-api/auth"
 	"gin-recipes-api/repositories"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
 type AuthHandler struct {
 	userRepository *repositories.UserRepository
+	redisClient    *redis.Client
 }
 
-func NewAuthHandler(repo *repositories.UserRepository) *AuthHandler {
+func NewAuthHandler(
+	repo *repositories.UserRepository,
+	redisClient *redis.Client,
+) *AuthHandler {
 	return &AuthHandler{
 		userRepository: repo,
+		redisClient:    redisClient,
 	}
 }
 
@@ -36,7 +41,6 @@ type LoginRequest struct {
 
 type AuthResponse struct {
 	Message string `json:"message,omitempty"`
-	Token   string `json:"token,omitempty"`
 	User    any    `json:"user,omitempty"`
 }
 
@@ -85,7 +89,12 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	c.JSON(http.StatusCreated, AuthResponse{
 		Message: "User registered successfully",
-		User:    user,
+		User: gin.H{
+			"id":       user.ID.Hex(),
+			"username": user.Username,
+			"email":    user.Email,
+			"role":     user.Role,
+		},
 	})
 }
 
@@ -105,7 +114,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	token, user, err := auth.Login(
 		ctx,
 		h.userRepository,
-		strings.TrimSpace(request.Email),
+		h.redisClient,
+		request.Email,
 		request.Password,
 	)
 
@@ -130,9 +140,72 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	// Store JWT in an HttpOnly cookie
+	c.SetSameSite(http.SameSiteLaxMode)
+
+	c.SetCookie(
+		"access_token",
+		token,
+		int(auth.TokenExpiration.Seconds()),
+		"/",
+		"",
+		false, // true in HTTPS production
+		true,  // HttpOnly
+	)
+
 	c.JSON(http.StatusOK, AuthResponse{
 		Message: "Login successful",
-		Token:   token,
-		User:    user,
+		User: gin.H{
+			"id":       user.ID.Hex(),
+			"username": user.Username,
+			"email":    user.Email,
+			"role":     user.Role,
+		},
+	})
+}
+
+func (h *AuthHandler) Logout(c *gin.Context) {
+	sessionValue, exists := c.Get("sessionID")
+
+	if !exists {
+		c.JSON(http.StatusUnauthorized, ErrorResponse{
+			Error: "No active session",
+		})
+		return
+	}
+
+	sessionID, ok := sessionValue.(string)
+	if !ok || sessionID == "" {
+		c.JSON(http.StatusUnauthorized, ErrorResponse{
+			Error: "Invalid session",
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+
+	if err := auth.Logout(ctx, h.redisClient, sessionID); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to terminate session",
+		})
+		return
+	}
+
+	// Clear the browser cookie
+	c.SetSameSite(http.SameSiteLaxMode)
+
+	c.SetCookie(
+		"access_token",
+		"",
+		-1,
+		"/",
+		"",
+		false,
+		true,
+	)
+
+	c.JSON(http.StatusOK, AuthResponse{
+		Message: "Logout successful",
 	})
 }
