@@ -3,34 +3,27 @@ package middleware
 import (
 	"net/http"
 	"os"
-	"strings"
 
 	"gin-recipes-api/auth"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 )
 
-func JWTAuth() gin.HandlerFunc {
+func JWTAuth(redisClient *redis.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authorization := c.GetHeader("Authorization")
 
-		if authorization == "" {
+		// Read JWT from cookie
+		tokenString, err := c.Cookie("access_token")
+		if err != nil || tokenString == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "Authorization header is required",
+				"error": "Authentication required",
 			})
 			return
 		}
 
-		parts := strings.SplitN(authorization, " ", 2)
-
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "Authorization header must use Bearer authentication",
-			})
-			return
-		}
-
+		// Load JWT secret
 		secret := os.Getenv("JWT_SECRET")
 		if len(secret) < 32 {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
@@ -39,32 +32,74 @@ func JWTAuth() gin.HandlerFunc {
 			return
 		}
 
+		// Parse and validate JWT
 		claims := &auth.Claims{}
 
 		token, err := jwt.ParseWithClaims(
-			parts[1],
+			tokenString,
 			claims,
 			func(token *jwt.Token) (any, error) {
+
 				if token.Method != jwt.SigningMethodHS256 {
 					return nil, jwt.ErrSignatureInvalid
 				}
 
 				return []byte(secret), nil
 			},
-			jwt.WithIssuer("recipes-api"),
+			jwt.WithIssuer(auth.JWTIssuer),
 			jwt.WithValidMethods([]string{"HS256"}),
 		)
 
-		if err != nil || !token.Valid {
+		if err != nil || token == nil || !token.Valid {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": "Invalid or expired token",
 			})
 			return
 		}
 
+		// Ensure the token has a session ID
+		if claims.ID == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": "Invalid session",
+			})
+			return
+		}
+
+		// Check whether the session exists in Redis
+		sessionKey := "session:" + claims.ID
+
+		userID, err := redisClient.Get(
+			c.Request.Context(),
+			sessionKey,
+		).Result()
+
+		if err == redis.Nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": "Session expired or logged out",
+			})
+			return
+		}
+
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"error": "Unable to verify session",
+			})
+			return
+		}
+
+		// Ensure Redis session belongs to this JWT's user
+		if userID != claims.UserID {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": "Invalid session",
+			})
+			return
+		}
+
+		// Make authenticated user information available to handlers
 		c.Set("userID", claims.UserID)
 		c.Set("email", claims.Email)
 		c.Set("role", claims.Role)
+		c.Set("sessionID", claims.ID)
 
 		c.Next()
 	}
