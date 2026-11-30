@@ -31,13 +31,13 @@ func main() {
 	userRepository := repositories.NewUserRepository(db)
 	recipeRepository := repositories.NewRecipeRepository(db)
 
-	authHandler := handlers.NewAuthHandler(userRepository)
+	authHandler := handlers.NewAuthHandler(userRepository, redisClient)
 	recipeHandler := handlers.NewRecipeHandler(
 		recipeRepository,
 		redisClient,
 	)
 
-	router := routes.SetupRoutes(recipeHandler, authHandler)
+	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
 
 	server := &http.Server{
 		Addr:         ":8080",
