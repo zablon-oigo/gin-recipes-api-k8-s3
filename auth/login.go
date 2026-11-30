@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"os"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"gin-recipes-api/models"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -18,7 +21,10 @@ var (
 	ErrJWTSecretMissing   = errors.New("JWT_SECRET is not configured")
 )
 
-const TokenExpiration = 24 * time.Hour
+const (
+	TokenExpiration = 24 * time.Hour
+	JWTIssuer       = "recipes-api"
+)
 
 type Claims struct {
 	UserID string `json:"userId"`
@@ -31,19 +37,21 @@ type Claims struct {
 func Login(
 	ctx context.Context,
 	repo UserRepository,
+	redisClient *redis.Client,
 	email string,
 	password string,
 ) (string, *models.User, error) {
 
-	_ = ctx
-
+	// Normalize email
 	email = strings.ToLower(strings.TrimSpace(email))
 
-	user, err := repo.FindByEmail(context.Background(), email)
+	// Find user
+	user, err := repo.FindByEmail(ctx, email)
 	if err != nil {
 		return "", nil, ErrInvalidCredentials
 	}
 
+	// Verify password
 	err = bcrypt.CompareHashAndPassword(
 		[]byte(user.Password),
 		[]byte(password),
@@ -53,11 +61,22 @@ func Login(
 		return "", nil, ErrInvalidCredentials
 	}
 
+	// Get JWT secret
 	secret := os.Getenv("JWT_SECRET")
 	if len(secret) < 32 {
 		return "", nil, ErrJWTSecretMissing
 	}
 
+	// Generate a cryptographically secure session ID
+	sessionBytes := make([]byte, 32)
+
+	if _, err := rand.Read(sessionBytes); err != nil {
+		return "", nil, err
+	}
+
+	sessionID := hex.EncodeToString(sessionBytes)
+
+	// Create JWT claims
 	now := time.Now()
 
 	claims := Claims{
@@ -65,18 +84,35 @@ func Login(
 		Email:  user.Email,
 		Role:   user.Role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:  user.ID.Hex(),
-			IssuedAt: jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(
-				now.Add(TokenExpiration),
-			),
-			Issuer: "recipes-api",
+			ID:        sessionID,
+			Subject:   user.ID.Hex(),
+			Issuer:    JWTIssuer,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(TokenExpiration)),
 		},
 	}
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	// Create JWT
+	token := jwt.NewWithClaims(
+		jwt.SigningMethodHS256,
+		claims,
+	)
 
 	signedToken, err := token.SignedString([]byte(secret))
+	if err != nil {
+		return "", nil, err
+	}
+
+	// Store active session in redis
+	sessionKey := "session:" + sessionID
+
+	err = redisClient.Set(
+		ctx,
+		sessionKey,
+		user.ID.Hex(),
+		TokenExpiration,
+	).Err()
+
 	if err != nil {
 		return "", nil, err
 	}
