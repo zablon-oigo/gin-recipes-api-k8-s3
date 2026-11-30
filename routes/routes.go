@@ -5,25 +5,33 @@ import (
 	"gin-recipes-api/middleware"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
 func SetupRoutes(
 	recipeHandler *handlers.RecipeHandler,
 	authHandler *handlers.AuthHandler,
+	redisClient *redis.Client,
 ) *gin.Engine {
 
 	router := gin.Default()
 
 	api := router.Group("/api/v1")
 	{
-		// Public authentication endpoints
+		// Authentication routes
 		authRoutes := api.Group("/auth")
 		{
 			authRoutes.POST("/register", authHandler.Register)
 			authRoutes.POST("/login", authHandler.Login)
+
+			protectedAuth := authRoutes.Group("")
+			protectedAuth.Use(middleware.JWTAuth(redisClient))
+			{
+				protectedAuth.POST("/logout", authHandler.Logout)
+			}
 		}
 
-		// Public recipe endpoints
+		// Public recipe routes
 		recipes := api.Group("/recipes")
 		{
 			recipes.GET("", recipeHandler.ListRecipes)
@@ -31,12 +39,13 @@ func SetupRoutes(
 			recipes.GET("/:id", recipeHandler.GetRecipe)
 		}
 
-		// Protected recipe endpoints
+		// Protected recipe routes
 		// protected := recipes.Group("")
 		// protected.Use(middleware.APIKeyAuth())
 		protectedRecipes := api.Group("/recipes")
-		protectedRecipes.Use(middleware.JWTAuth())
+		protectedRecipes.Use(middleware.JWTAuth(redisClient))
 		{
+			// protectedRecipes.GET("/search", recipeHandler.SearchRecipes)
 			protectedRecipes.POST("", recipeHandler.CreateRecipe)
 			protectedRecipes.PUT("/:id", recipeHandler.UpdateRecipe)
 			protectedRecipes.DELETE("/:id", recipeHandler.DeleteRecipe)
