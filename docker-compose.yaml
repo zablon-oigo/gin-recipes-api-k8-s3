@@ -58,6 +58,25 @@ services:
       - demo-net
 
 
+  seaweedfs:
+    image: chrislusf/seaweedfs
+    container_name: seaweedfs
+    hostname: seaweedfs
+    networks:
+      - demo-net
+    ports:
+      - "8333:8333"
+      - "8888:8888"
+      - "9333:9333"
+    environment:
+      AWS_ACCESS_KEY_ID: admin
+      AWS_SECRET_ACCESS_KEY: password
+      S3_BUCKET: warehouse
+    volumes:
+      - seaweedfs-data:/data
+    restart: unless-stopped
+
+
 networks:
   demo-net:
 
@@ -66,6 +85,7 @@ volumes:
   mongodb_data:
   redis_data:
   redisinsight_data:
+  seaweedfs-data:
 
 
 
