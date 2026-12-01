@@ -40,7 +40,7 @@ func main() {
 	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
 
 	server := &http.Server{
-		Addr:         ":8080",
+		Addr:         ":8443", // 8080
 		Handler:      router,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
@@ -48,9 +48,9 @@ func main() {
 	}
 
 	go func() {
-		log.Println("API running at http://localhost:8080")
+		log.Println("API running at http://localhost:8443")
 
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.ListenAndServeTLS("certs/localhost.crt", "certs/localhost.key"); err != nil && err != http.ErrServerClosed {
 			log.Fatal(err)
 		}
 	}()
