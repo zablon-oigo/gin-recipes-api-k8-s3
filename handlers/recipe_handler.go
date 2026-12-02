@@ -618,3 +618,145 @@ func (h *RecipeHandler) GetRecipeImage(c *gin.Context) {
 		log.Printf("Failed to stream recipe image: %v", err)
 	}
 }
+
+func (h *RecipeHandler) UpdateRecipeImage(c *gin.Context) {
+	id, err := bson.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Invalid recipe ID",
+		})
+		return
+	}
+
+	// Limit size
+	c.Request.Body = http.MaxBytesReader(
+		c.Writer,
+		c.Request.Body,
+		maxImageSize+(1<<20),
+	)
+
+	file, header, err := c.Request.FormFile("image")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Image file is required",
+		})
+		return
+	}
+	defer file.Close()
+
+	if header.Size > maxImageSize {
+		c.JSON(http.StatusRequestEntityTooLarge, ErrorResponse{
+			Error: "Image must not exceed 5 MB",
+		})
+		return
+	}
+
+	// Detect content type
+	buffer := make([]byte, 512)
+	n, readErr := file.Read(buffer)
+	if readErr != nil && readErr != io.EOF {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Unable to read image",
+		})
+		return
+	}
+
+	contentType := http.DetectContentType(buffer[:n])
+	extensions := map[string]string{
+		"image/jpeg": ".jpg",
+		"image/png":  ".png",
+		"image/webp": ".webp",
+	}
+
+	extension, allowed := extensions[contentType]
+	if !allowed {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Only JPEG, PNG and WebP images are supported",
+		})
+		return
+	}
+
+	// Generate new key
+	randomBytes := make([]byte, 16)
+	if _, err := rand.Read(randomBytes); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to generate image identifier",
+		})
+		return
+	}
+
+	imageID := hex.EncodeToString(randomBytes)
+	objectKey := "recipes/" + imageID + extension
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Unable to process image",
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+
+	// Upload new image
+	if err := h.objectStore.Upload(ctx, objectKey, file, contentType); err != nil {
+		log.Printf("Image upload failed: %v", err)
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to upload image",
+		})
+		return
+	}
+
+	scheme := "https"
+	if c.Request.TLS == nil {
+		scheme = "http"
+	}
+
+	imageURL := fmt.Sprintf(
+		"%s://%s/api/v1/recipe-images/%s",
+		scheme,
+		c.Request.Host,
+		imageID+extension,
+	)
+
+	// Load existing recipe so we can optionally delete the old object
+	existing, err := h.repository.FindByID(ctx, id)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		c.JSON(http.StatusNotFound, ErrorResponse{
+			Error: "Recipe not found",
+		})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to retrieve recipe",
+		})
+		return
+	}
+
+	if existing.ImageKey != "" && existing.ImageKey != objectKey {
+		if delErr := h.objectStore.Delete(ctx, existing.ImageKey); delErr != nil {
+			log.Printf("Failed to delete old image %s: %v", existing.ImageKey, delErr)
+		}
+	}
+
+	// Update only the image fields
+	existing.ImageURL = imageURL
+	existing.ImageKey = objectKey
+	existing.UpdatedAt = time.Now().UTC()
+
+	if err := h.repository.Update(ctx, id, existing); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to update recipe image",
+		})
+		return
+	}
+
+	h.invalidateRecipeCache(ctx)
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":  "Recipe image updated",
+		"imageURL": imageURL,
+		"imageKey": objectKey,
+	})
+}
