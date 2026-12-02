@@ -434,3 +434,121 @@ func (h *RecipeHandler) SearchRecipes(c *gin.Context) {
 
 	c.JSON(http.StatusOK, recipes)
 }
+
+func (h *RecipeHandler) UploadRecipeImage(c *gin.Context) {
+
+	// Limit the total multipart request size
+	c.Request.Body = http.MaxBytesReader(
+		c.Writer,
+		c.Request.Body,
+		maxImageSize+(1<<20),
+	)
+
+	file, header, err := c.Request.FormFile("image")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Image file is required",
+		})
+		return
+	}
+	defer file.Close()
+
+	// Check image size
+	if header.Size > maxImageSize {
+		c.JSON(http.StatusRequestEntityTooLarge, ErrorResponse{
+			Error: "Image must not exceed 5 MB",
+		})
+		return
+	}
+
+	// Read the first 512 bytes to detect actual content type
+	buffer := make([]byte, 512)
+
+	n, err := file.Read(buffer)
+	if err != nil && err != io.EOF {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Unable to read image",
+		})
+		return
+	}
+
+	contentType := http.DetectContentType(buffer[:n])
+
+	// Only allow supported image formats
+	extensions := map[string]string{
+		"image/jpeg": ".jpg",
+		"image/png":  ".png",
+		"image/webp": ".webp",
+	}
+
+	extension, allowed := extensions[contentType]
+	if !allowed {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Only JPEG, PNG and WebP images are supported",
+		})
+		return
+	}
+
+	// Generate a random object key
+	randomBytes := make([]byte, 16)
+
+	if _, err := rand.Read(randomBytes); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to generate image identifier",
+		})
+		return
+	}
+
+	imageID := hex.EncodeToString(randomBytes)
+	objectKey := "recipes/" + imageID + extension
+
+	// Reset file position after content detection
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Unable to process image",
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(
+		c.Request.Context(),
+		30*time.Second,
+	)
+	defer cancel()
+
+	// Upload image to SeaweedFS
+	err = h.objectStore.Upload(
+		ctx,
+		objectKey,
+		file,
+		contentType,
+	)
+
+	if err != nil {
+		log.Printf("Image upload failed: %v", err)
+
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to upload image",
+		})
+		return
+	}
+
+	// Construct an HTTPS URL for the API image endpoint
+	scheme := "https"
+	if c.Request.TLS == nil {
+		scheme = "http"
+	}
+
+	imageURL := fmt.Sprintf(
+		"%s://%s/api/v1/recipe-images/%s",
+		scheme,
+		c.Request.Host,
+		imageID+extension,
+	)
+
+	c.JSON(http.StatusCreated, gin.H{
+		"message":  "Image uploaded successfully",
+		"imageURL": imageURL,
+		"imageKey": objectKey,
+	})
+}
