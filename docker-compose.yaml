@@ -59,15 +59,16 @@ services:
 
 
   seaweedfs:
-    image: chrislusf/seaweedfs
+    image: chrislusf/seaweedfs:latest
     container_name: seaweedfs
     hostname: seaweedfs
+    command: server -dir=/data -s3
     networks:
       - demo-net
     ports:
-      - "8333:8333"
-      - "8888:8888"
-      - "9333:9333"
+      - "8333:8333" # S3 API
+      - "8888:8888" # Filer
+      - "9333:9333" # Master
     environment:
       AWS_ACCESS_KEY_ID: admin
       AWS_SECRET_ACCESS_KEY: password
