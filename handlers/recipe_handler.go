@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"gin-recipes-api/models"
@@ -551,4 +553,68 @@ func (h *RecipeHandler) UploadRecipeImage(c *gin.Context) {
 		"imageURL": imageURL,
 		"imageKey": objectKey,
 	})
+}
+
+func (h *RecipeHandler) GetRecipeImage(c *gin.Context) {
+
+	filename := c.Param("filename")
+
+	// Only accept a generated filename, not a path.
+	if filename == "" || filepath.Base(filename) != filename {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Invalid image identifier",
+		})
+		return
+	}
+
+	extension := strings.ToLower(filepath.Ext(filename))
+
+	if extension != ".jpg" &&
+		extension != ".png" &&
+		extension != ".webp" {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Unsupported image format",
+		})
+		return
+	}
+
+	objectKey := "recipes/" + filename
+
+	ctx, cancel := context.WithTimeout(
+		c.Request.Context(),
+		30*time.Second,
+	)
+	defer cancel()
+
+	body, contentType, err := h.objectStore.Download(
+		ctx,
+		objectKey,
+	)
+
+	if err != nil {
+		c.JSON(http.StatusNotFound, ErrorResponse{
+			Error: "Image not found",
+		})
+		return
+	}
+	defer body.Close()
+
+	if contentType != "image/jpeg" &&
+		contentType != "image/png" &&
+		contentType != "image/webp" {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Invalid stored image type",
+		})
+		return
+	}
+
+	c.Header("Content-Type", contentType)
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Header("X-Content-Type-Options", "nosniff")
+
+	c.Status(http.StatusOK)
+
+	if _, err := io.Copy(c.Writer, body); err != nil {
+		log.Printf("Failed to stream recipe image: %v", err)
+	}
 }
