@@ -11,30 +11,41 @@ import (
 	"gin-recipes-api/models"
 	"gin-recipes-api/repositories"
 
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"io"
+
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+
+	"gin-recipes-api/storage"
 )
 
 const (
 	recipeListCacheKey = "recipes:list"
 	cacheExpiration    = 5 * time.Minute
 	requestTimeout     = 5 * time.Second
+	maxImageSize       = 5 << 20 // 5 MB
 )
 
 type RecipeHandler struct {
-	repository *repositories.RecipeRepository
-	redis      *redis.Client
+	repository  *repositories.RecipeRepository
+	redis       *redis.Client
+	objectStore *storage.SeaweedFS
 }
 
 func NewRecipeHandler(
 	repository *repositories.RecipeRepository,
 	redisClient *redis.Client,
+	objectStore *storage.SeaweedFS,
 ) *RecipeHandler {
 	return &RecipeHandler{
-		repository: repository,
-		redis:      redisClient,
+		repository:  repository,
+		redis:       redisClient,
+		objectStore: objectStore,
 	}
 }
 
@@ -45,18 +56,127 @@ func (h *RecipeHandler) invalidateRecipeCache(ctx context.Context) {
 }
 
 func (h *RecipeHandler) CreateRecipe(c *gin.Context) {
-	var recipe models.Recipe
+	// Limit request size
+	c.Request.Body = http.MaxBytesReader(
+		c.Writer,
+		c.Request.Body,
+		maxImageSize+(1<<20),
+	)
 
-	if err := c.ShouldBindJSON(&recipe); err != nil {
+	// Parse multipart form
+	if err := c.Request.ParseMultipartForm(maxImageSize + (1 << 20)); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Error: err.Error(),
+			Error: "Invalid multipart form",
 		})
 		return
 	}
 
-	recipe.ID = bson.NilObjectID
-	recipe.PublishedAt = time.Now()
+	// Recipe fields come as a JSON string
+	recipeJSON := c.PostForm("recipe")
+	if recipeJSON == "" {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Recipe data is required",
+		})
+		return
+	}
 
+	var recipe models.Recipe
+	if err := json.Unmarshal([]byte(recipeJSON), &recipe); err != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: "Invalid recipe JSON",
+		})
+		return
+	}
+
+	now := time.Now().UTC()
+	recipe.ID = bson.NilObjectID
+	recipe.PublishedAt = now
+	recipe.CreatedAt = now
+	recipe.UpdatedAt = now
+
+	// Optional image upload
+	file, header, err := c.Request.FormFile("image")
+	if err == nil {
+		defer file.Close()
+
+		if header.Size > maxImageSize {
+			c.JSON(http.StatusRequestEntityTooLarge, ErrorResponse{
+				Error: "Image must not exceed 5 MB",
+			})
+			return
+		}
+
+		// Detect content type
+		buffer := make([]byte, 512)
+		n, readErr := file.Read(buffer)
+		if readErr != nil && readErr != io.EOF {
+			c.JSON(http.StatusBadRequest, ErrorResponse{
+				Error: "Unable to read image",
+			})
+			return
+		}
+
+		contentType := http.DetectContentType(buffer[:n])
+		extensions := map[string]string{
+			"image/jpeg": ".jpg",
+			"image/png":  ".png",
+			"image/webp": ".webp",
+		}
+
+		extension, allowed := extensions[contentType]
+		if !allowed {
+			c.JSON(http.StatusBadRequest, ErrorResponse{
+				Error: "Only JPEG, PNG and WebP images are supported",
+			})
+			return
+		}
+
+		// Generate key
+		randomBytes := make([]byte, 16)
+		if _, err := rand.Read(randomBytes); err != nil {
+			c.JSON(http.StatusInternalServerError, ErrorResponse{
+				Error: "Failed to generate image identifier",
+			})
+			return
+		}
+
+		imageID := hex.EncodeToString(randomBytes)
+		objectKey := "recipes/" + imageID + extension
+
+		// Reset file reader
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			c.JSON(http.StatusInternalServerError, ErrorResponse{
+				Error: "Unable to process image",
+			})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+
+		if err := h.objectStore.Upload(ctx, objectKey, file, contentType); err != nil {
+			log.Printf("Image upload failed: %v", err)
+			c.JSON(http.StatusInternalServerError, ErrorResponse{
+				Error: "Failed to upload image",
+			})
+			return
+		}
+
+		scheme := "https"
+		if c.Request.TLS == nil {
+			scheme = "http"
+		}
+
+		recipe.ImageURL = fmt.Sprintf(
+			"%s://%s/api/v1/recipe-images/%s",
+			scheme,
+			c.Request.Host,
+			imageID+extension,
+		)
+		recipe.ImageKey = objectKey
+	}
+
+	// Save recipe (with or without image)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
 
@@ -71,6 +191,38 @@ func (h *RecipeHandler) CreateRecipe(c *gin.Context) {
 
 	c.JSON(http.StatusCreated, recipe)
 }
+
+// func (h *RecipeHandler) CreateRecipe(c *gin.Context) {
+// 	var recipe models.Recipe
+
+// 	if err := c.ShouldBindJSON(&recipe); err != nil {
+// 		c.JSON(http.StatusBadRequest, ErrorResponse{
+// 			Error: err.Error(),
+// 		})
+// 		return
+// 	}
+
+// 	now := time.Now().UTC()
+
+// 	recipe.ID = bson.NilObjectID
+// 	recipe.PublishedAt = now
+// 	recipe.CreatedAt = now
+// 	recipe.UpdatedAt = now
+
+// 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
+// 	defer cancel()
+
+// 	if err := h.repository.Create(ctx, &recipe); err != nil {
+// 		c.JSON(http.StatusInternalServerError, ErrorResponse{
+// 			Error: "Failed to create recipe",
+// 		})
+// 		return
+// 	}
+
+// 	h.invalidateRecipeCache(ctx)
+
+// 	c.JSON(http.StatusCreated, recipe)
+// }
 
 func (h *RecipeHandler) ListRecipes(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
@@ -211,7 +363,6 @@ func (h *RecipeHandler) UpdateRecipe(c *gin.Context) {
 
 func (h *RecipeHandler) DeleteRecipe(c *gin.Context) {
 	id, err := bson.ObjectIDFromHex(c.Param("id"))
-
 	if err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error: "Invalid recipe ID",
@@ -222,20 +373,34 @@ func (h *RecipeHandler) DeleteRecipe(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
 	defer cancel()
 
-	err = h.repository.Delete(ctx, id)
-
+	// Load the recipe first so we know the image key
+	recipe, err := h.repository.FindByID(ctx, id)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		c.JSON(http.StatusNotFound, ErrorResponse{
 			Error: "Recipe not found",
 		})
 		return
 	}
-
 	if err != nil {
+		c.JSON(http.StatusInternalServerError, ErrorResponse{
+			Error: "Failed to retrieve recipe",
+		})
+		return
+	}
+
+	// Delete from MongoDB
+	if err := h.repository.Delete(ctx, id); err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Error: "Failed to delete recipe",
 		})
 		return
+	}
+
+	// Delete image from SeaweedFS if one exists
+	if recipe.ImageKey != "" {
+		if delErr := h.objectStore.Delete(ctx, recipe.ImageKey); delErr != nil {
+			log.Printf("Failed to delete image %s: %v", recipe.ImageKey, delErr)
+		}
 	}
 
 	h.invalidateRecipeCache(ctx)
