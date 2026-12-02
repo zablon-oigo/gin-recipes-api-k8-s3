@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"regexp"
+	"time"
 
 	"gin-recipes-api/models"
 
@@ -61,10 +62,14 @@ func (r *RecipeRepository) FindByID(ctx context.Context, id bson.ObjectID) (*mod
 func (r *RecipeRepository) Update(ctx context.Context, id bson.ObjectID, recipe *models.Recipe) error {
 	update := bson.M{
 		"$set": bson.M{
-			"name":         recipe.Name,
-			"tags":         recipe.Tags,
-			"ingredients":  recipe.Ingredients,
-			"instructions": recipe.Instructions,
+			"name":        recipe.Name,
+			"description": recipe.Description,
+			"tags":        recipe.Tags,
+			"ingredients": recipe.Ingredients,
+			"steps":       recipe.Steps,
+			"imageURL":    recipe.ImageURL,
+			"imageKey":    recipe.ImageKey,
+			"updatedAt":   time.Now().UTC(),
 		},
 	}
 
