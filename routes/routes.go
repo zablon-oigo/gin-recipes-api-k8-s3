@@ -17,6 +17,7 @@ func SetupRoutes(
 	router := gin.Default()
 
 	api := router.Group("/api/v1")
+	api.GET("/recipe-images/:filename", recipeHandler.GetRecipeImage)
 	{
 		// Authentication routes
 		authRoutes := api.Group("/auth")
@@ -48,7 +49,9 @@ func SetupRoutes(
 			// protectedRecipes.GET("/search", recipeHandler.SearchRecipes)
 			protectedRecipes.POST("", recipeHandler.CreateRecipe)
 			protectedRecipes.PUT("/:id", recipeHandler.UpdateRecipe)
+			protectedRecipes.PUT("/:id/image", recipeHandler.UpdateRecipeImage)
 			protectedRecipes.DELETE("/:id", recipeHandler.DeleteRecipe)
+			protectedRecipes.POST("/upload-image", recipeHandler.UploadRecipeImage)
 		}
 	}
 
