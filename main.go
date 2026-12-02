@@ -6,6 +6,7 @@ import (
 	"gin-recipes-api/handlers"
 	"gin-recipes-api/repositories"
 	"gin-recipes-api/routes"
+	"gin-recipes-api/storage"
 	"log"
 	"net/http"
 	"os"
@@ -22,6 +23,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	ctx := context.Background()
+	objectStore, err := storage.NewSeaweedFS(ctx)
+	if err != nil {
+		log.Fatal("Failed to initialize SeaweedFS: ", err)
+	}
+
+	log.Println("Connected to SeaweedFS")
 
 	redisClient, err := config.ConnectRedis()
 	if err != nil {
@@ -35,6 +43,7 @@ func main() {
 	recipeHandler := handlers.NewRecipeHandler(
 		recipeRepository,
 		redisClient,
+		objectStore,
 	)
 
 	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
