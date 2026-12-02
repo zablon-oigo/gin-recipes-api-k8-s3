@@ -130,3 +130,11 @@ func (s *SeaweedFS) Download(
 
 	return result.Body, aws.ToString(result.ContentType), nil
 }
+
+func (s *SeaweedFS) Delete(ctx context.Context, objectKey string) error {
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(objectKey),
+	})
+	return err
+}
