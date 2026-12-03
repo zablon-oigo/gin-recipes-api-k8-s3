@@ -78,6 +78,19 @@ services:
     restart: unless-stopped
 
 
+  prometheus:
+    image: prom/prometheus:v2.27.0
+    volumes:
+      - ./prometheus:/etc/prometheus/prometheus.yml
+    ports:
+      - 9090:9090
+    restart: always
+    networks:
+      - demo-net
+
+
+
+
 networks:
   demo-net:
 
