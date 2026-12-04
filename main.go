@@ -14,7 +14,25 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"fmt"
+)
+
+var totalRequests = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "http_requests_total",
+		Help: "Number of incoming requests",
+	},
+	[]string{"path"},
+)
+
+var totalHTTPMethods = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "http_methods_total",
+		Help: "Number of requests per HTTP method",
+	},
+	[]string{"method"},
 )
 
 func main() {
