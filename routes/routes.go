@@ -5,6 +5,7 @@ import (
 	"gin-recipes-api/middleware"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -18,6 +19,7 @@ func SetupRoutes(
 
 	api := router.Group("/api/v1")
 	api.GET("/recipe-images/:filename", recipeHandler.GetRecipeImage)
+	api.GET("/preomtheus", gin.WrapH(promhttp.Handler()))
 	{
 		// Authentication routes
 		authRoutes := api.Group("/auth")
