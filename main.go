@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"fmt"
 )
@@ -33,6 +34,14 @@ var totalHTTPMethods = prometheus.NewCounterVec(
 		Help: "Number of requests per HTTP method",
 	},
 	[]string{"method"},
+)
+
+var httpDuration = promauto.NewHistogramVec(
+	prometheus.HistogramOpts{
+		Name: "http_response_time_seconds",
+		Help: "Duration of HTTP requests",
+	},
+	[]string{"path"},
 )
 
 func main() {
@@ -65,6 +74,10 @@ func main() {
 	)
 
 	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
+
+	prometheus.Register(totalRequests)
+	prometheus.Register(totalHTTPMethods)
+	prometheus.Register(httpDuration)
 
 	server := &http.Server{
 		Addr:         ":8443", // 8080
