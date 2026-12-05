@@ -91,12 +91,19 @@ services:
       - demo-net
 
   grafana:
-    image: grafana/grafana:7.5.6
+    image: grafana/grafana:13.3.2
+    container_name: grafana
+    restart: unless-stopped
     depends_on:
       - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     ports:
-      - 3000:3000
-    restart: always
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
     networks:
       - demo-net
 
