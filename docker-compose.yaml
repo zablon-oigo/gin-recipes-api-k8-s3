@@ -124,6 +124,7 @@ volumes:
   redis_data:
   redisinsight_data:
   seaweedfs-data:
+  prometheus_data:
 
 
 
