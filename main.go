@@ -4,6 +4,7 @@ import (
 	"context"
 	"gin-recipes-api/config"
 	"gin-recipes-api/handlers"
+	"gin-recipes-api/metrics"
 	"gin-recipes-api/repositories"
 	"gin-recipes-api/routes"
 	"gin-recipes-api/storage"
@@ -14,34 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promauto"
-
 	"fmt"
-)
-
-var totalRequests = prometheus.NewCounterVec(
-	prometheus.CounterOpts{
-		Name: "http_requests_total",
-		Help: "Number of incoming requests",
-	},
-	[]string{"path"},
-)
-
-var totalHTTPMethods = prometheus.NewCounterVec(
-	prometheus.CounterOpts{
-		Name: "http_methods_total",
-		Help: "Number of requests per HTTP method",
-	},
-	[]string{"method"},
-)
-
-var httpDuration = promauto.NewHistogramVec(
-	prometheus.HistogramOpts{
-		Name: "http_response_time_seconds",
-		Help: "Duration of HTTP requests",
-	},
-	[]string{"path"},
 )
 
 func main() {
@@ -74,13 +48,10 @@ func main() {
 	)
 
 	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
-
-	prometheus.Register(totalRequests)
-	prometheus.Register(totalHTTPMethods)
-	prometheus.Register(httpDuration)
+	metrics.RegisterMetrics()
 
 	server := &http.Server{
-		Addr:         ":8443", // 8080
+		Addr:         ":8080",
 		Handler:      router,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
@@ -88,9 +59,9 @@ func main() {
 	}
 
 	go func() {
-		log.Println("API running at http://localhost:8443")
+		log.Println("API running at http://localhost:8080")
 
-		if err := server.ListenAndServeTLS("certs/localhost.crt", "certs/localhost.key"); err != nil && err != http.ErrServerClosed {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal(err)
 		}
 	}()
