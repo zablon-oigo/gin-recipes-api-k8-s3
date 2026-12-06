@@ -46,9 +46,8 @@ func main() {
 		redisClient,
 		objectStore,
 	)
-
-	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
 	metrics.RegisterMetrics()
+	router := routes.SetupRoutes(recipeHandler, authHandler, redisClient)
 
 	server := &http.Server{
 		Addr:         ":8080",
