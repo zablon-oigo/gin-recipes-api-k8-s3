@@ -16,11 +16,10 @@ func SetupRoutes(
 ) *gin.Engine {
 
 	router := gin.Default()
-
+	router.Use(middleware.PrometheusMiddleware())
 	api := router.Group("/api/v1")
 	api.GET("/prometheus", gin.WrapH(promhttp.Handler()))
 	api.GET("/recipe-images/:filename", recipeHandler.GetRecipeImage)
-	api.GET("/preomtheus", gin.WrapH(promhttp.Handler()))
 	{
 		// Authentication routes
 		authRoutes := api.Group("/auth")
