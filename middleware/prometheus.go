@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"gin-recipes-api/metrics"
 	"strconv"
 	"time"
 
@@ -24,6 +25,12 @@ func PrometheusMiddleware() gin.HandlerFunc {
 
 		method := c.Request.Method
 		status := strconv.Itoa(c.Writer.Status())
+
+		metrics.TotalRequests.WithLabelValues(
+			method,
+			route,
+			status,
+		).Inc()
 
 	}
 }
