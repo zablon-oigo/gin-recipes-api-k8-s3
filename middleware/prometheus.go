@@ -32,5 +32,11 @@ func PrometheusMiddleware() gin.HandlerFunc {
 			status,
 		).Inc()
 
+		metrics.HTTPDuration.WithLabelValues(
+			method,
+			route,
+			status,
+		).Observe(duration)
+
 	}
 }
