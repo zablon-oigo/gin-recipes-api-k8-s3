@@ -156,6 +156,7 @@ services:
     image: telegraf:1.34
     container_name: telegraf
     restart: unless-stopped
+    user: "telegraf:${DOCKER_GID}"
     depends_on:
       - prometheus
     volumes:
