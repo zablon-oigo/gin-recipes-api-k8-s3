@@ -23,6 +23,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}
       S3_BUCKET: ${S3_BUCKET}
+      REDIS_ADDR: ${REDIS_ADDR}
     networks:
       - demo-net
 
