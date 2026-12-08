@@ -149,8 +149,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		int(auth.TokenExpiration.Seconds()),
 		"/",
 		"",
-		true, // true in HTTPS production
-		true, // HttpOnly
+		false, // true in HTTPS production
+		true,  // HttpOnly
 	)
 
 	c.JSON(http.StatusOK, AuthResponse{
